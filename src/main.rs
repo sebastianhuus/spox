@@ -374,6 +374,22 @@ fn invalidate_cache(spox_dir: &std::path::Path, spec_name: &str) {
     let _ = fs::remove_file(cache_path(spox_dir, spec_name));
 }
 
+// Exit unless the spec is unchanged since it was last read. `view_flag` and
+// `action` only shape the error message.
+fn require_fresh_read(spox_dir: &Path, spec_name: &str, spec_path: &Path, view_flag: &str, action: &str) {
+    match check_mtime_cache(spox_dir, spec_name, spec_path) {
+        CacheCheck::Missing => {
+            eprintln!("error: run `spox view {} {}` before {} — spec has not been read yet", view_flag, spec_name, action);
+            std::process::exit(1);
+        }
+        CacheCheck::Stale => {
+            eprintln!("error: '{}' has changed since you last read it — run `spox view {} {}` to refresh", spec_name, view_flag, spec_name);
+            std::process::exit(1);
+        }
+        CacheCheck::Valid => {}
+    }
+}
+
 fn terminal_width() -> usize {
     use terminal_size::{Width, terminal_size};
     terminal_size().map(|(Width(w), _)| w as usize).unwrap_or(80)
@@ -463,17 +479,7 @@ fn cmd_check_all(spec_name: &str) {
     let spox_dir = require_spox_dir();
     let spec_path = find_spec_path(&spox_dir, spec_name);
 
-    match check_mtime_cache(&spox_dir, spec_name, &spec_path) {
-        CacheCheck::Missing => {
-            eprintln!("error: run `spox view -c {}` before checking — spec has not been read yet", spec_name);
-            std::process::exit(1);
-        }
-        CacheCheck::Stale => {
-            eprintln!("error: '{}' has changed since you last read it — run `spox view -c {}` to refresh", spec_name, spec_name);
-            std::process::exit(1);
-        }
-        CacheCheck::Valid => {}
-    }
+    require_fresh_read(&spox_dir, spec_name, &spec_path, "-c", "checking");
 
     let content = read_spec_content(&spec_path);
     let lines: Vec<&str> = content.lines().collect();
@@ -530,17 +536,7 @@ fn cmd_check(spec_name: &str, n_str: &str) {
     let spox_dir = require_spox_dir();
     let spec_path = find_spec_path(&spox_dir, spec_name);
 
-    match check_mtime_cache(&spox_dir, spec_name, &spec_path) {
-        CacheCheck::Missing => {
-            eprintln!("error: run `spox view -c {}` before checking — spec has not been read yet", spec_name);
-            std::process::exit(1);
-        }
-        CacheCheck::Stale => {
-            eprintln!("error: '{}' has changed since you last read it — run `spox view -c {}` to refresh", spec_name, spec_name);
-            std::process::exit(1);
-        }
-        CacheCheck::Valid => {}
-    }
+    require_fresh_read(&spox_dir, spec_name, &spec_path, "-c", "checking");
 
     let content = read_spec_content(&spec_path);
     let lines: Vec<&str> = content.lines().collect();
@@ -607,6 +603,97 @@ fn cmd_check(spec_name: &str, n_str: &str) {
     }
 }
 
+// The text of a ticked criterion. spox writes `[x]`; other editors may write `[X]`.
+fn checked_text(line: &str) -> Option<&str> {
+    line.strip_prefix("- [x] ").or_else(|| line.strip_prefix("- [X] "))
+}
+
+// `spox uncheck <spec> <label|n|all>`: the reverse of `check`. A completed spec
+// moves one step back, to pending-verification; other statuses are left alone.
+fn cmd_uncheck(spec_name: &str, selector: &str) {
+    let all = selector == "all";
+    let use_label = is_hex_label(selector);
+    let n_pos: Option<usize> = if all || use_label { None } else { selector.parse().ok() };
+    if n_pos == Some(0) {
+        eprintln!("error: criterion index starts at 1");
+        std::process::exit(1);
+    }
+    if !all && !use_label && n_pos.is_none() {
+        eprintln!("error: criterion must be a 4-char hex label (e.g. a3f2) from `spox view --checked`, a position number, or 'all'");
+        std::process::exit(1);
+    }
+
+    let spox_dir = require_spox_dir();
+    let spec_path = find_spec_path(&spox_dir, spec_name);
+    require_fresh_read(&spox_dir, spec_name, &spec_path, "--checked", "unchecking");
+
+    let content = read_spec_content(&spec_path);
+    let mut new_lines: Vec<String> = content.lines().map(str::to_string).collect();
+    // (line index, criterion text) of every ticked criterion, in file order.
+    let checked: Vec<(usize, String)> = content
+        .lines()
+        .enumerate()
+        .filter_map(|(i, line)| checked_text(line).map(|text| (i, text.to_string())))
+        .collect();
+
+    let targets: Vec<(usize, String)> = if all {
+        if checked.is_empty() {
+            println!("{}: no checked criteria", spec_name);
+            return;
+        }
+        checked
+    } else if let Some(n) = n_pos {
+        let total = checked.len();
+        let target = checked.into_iter().nth(n - 1).unwrap_or_else(|| {
+            eprintln!(
+                "error: spec '{}' has {} checked criterion/criteria (you asked for #{})",
+                spec_name, total, n
+            );
+            std::process::exit(1);
+        });
+        vec![target]
+    } else {
+        let matches: Vec<(usize, String)> = checked
+            .into_iter()
+            .filter(|(_, text)| criterion_label(text) == selector)
+            .collect();
+        match matches.len() {
+            0 => {
+                eprintln!("error: no checked criterion with label '{}' in spec '{}'", selector, spec_name);
+                std::process::exit(1);
+            }
+            1 => matches,
+            count => {
+                eprintln!("error: label '{}' matches {} criteria — use a position number instead", selector, count);
+                std::process::exit(1);
+            }
+        }
+    };
+
+    for (i, text) in &targets {
+        new_lines[*i] = format!("- [ ] {}", text);
+    }
+
+    let was_completed = new_lines[0].strip_prefix("status: ").map(str::trim) == Some("completed");
+    if was_completed {
+        new_lines[0] = "status: pending-verification".to_string();
+    }
+
+    let trailing_newline = if content.ends_with('\n') { "\n" } else { "" };
+    write_spec_content(&spec_path, &(new_lines.join("\n") + trailing_newline));
+    invalidate_cache(&spox_dir, spec_name);
+
+    if all {
+        println!("unchecked: {} — all {} checked criteria reopened", spec_name, targets.len());
+    } else {
+        let text = &targets[0].1;
+        println!("unchecked: {} [{}] — {}", spec_name, criterion_label(text), text);
+    }
+    if was_completed {
+        println!("status:  {} → pending-verification", spec_name);
+    }
+}
+
 fn print_valid_statuses() {
     eprintln!("valid statuses: {}", VALID_STATUSES.join(", "));
 }
@@ -650,14 +737,17 @@ fn allow_check_cmd(project_dir: &PathBuf) {
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_else(|| json!({}));
 
-    let check_cmd = Value::String("Bash(spox check *)".to_string());
     let mut allow = settings["permissions"]["allow"]
         .as_array()
         .cloned()
         .unwrap_or_default();
+    let missing: Vec<&str> = ["Bash(spox check *)", "Bash(spox uncheck *)"]
+        .into_iter()
+        .filter(|cmd| !allow.contains(&Value::String(cmd.to_string())))
+        .collect();
 
-    if !allow.contains(&check_cmd) {
-        allow.push(check_cmd);
+    if !missing.is_empty() {
+        allow.extend(missing.iter().map(|cmd| Value::String(cmd.to_string())));
         settings["permissions"]["allow"] = Value::Array(allow);
 
         if let Err(e) = fs::create_dir_all(&claude_dir) {
@@ -668,7 +758,7 @@ fn allow_check_cmd(project_dir: &PathBuf) {
         fs::write(&settings_path, json + "\n").unwrap_or_else(|e| {
             eprintln!("warning: could not write settings.local.json: {}", e);
         });
-        println!("settings: allowed Bash(spox check *)");
+        println!("settings: allowed {}", missing.join(", "));
     }
 }
 
@@ -690,6 +780,7 @@ fn merge_settings(root: &PathBuf, skill_dir: &PathBuf) {
         "Bash(spox view --criteria *)",
         "Bash(spox check *)",
         "Bash(spox check * all)",
+        "Bash(spox uncheck *)",
         "Bash(spox status * *)",
         "Bash(spox init)",
         "Bash(spox skill install)",
@@ -702,6 +793,7 @@ fn merge_settings(root: &PathBuf, skill_dir: &PathBuf) {
         "Bash(spox -C * list --criteria)",
         "Bash(spox -C * view *)",
         "Bash(spox -C * check *)",
+        "Bash(spox -C * uncheck *)",
         "Bash(spox -C * status * *)",
         "Bash(spox -C * path)",
         "Bash(spox -C * format)",
@@ -1482,6 +1574,23 @@ fn cmd_view_criteria(spec_name: &str) {
     maybe_update_skill(false);
 }
 
+fn cmd_view_checked(spec_name: &str) {
+    let spox_dir = require_spox_dir();
+    let spec_path = find_spec_path(&spox_dir, spec_name);
+    let spec = parse_spec(&spec_path).unwrap_or_else(|| {
+        eprintln!("error: could not parse spec '{}'", spec_name);
+        std::process::exit(1);
+    });
+    let checked: Vec<String> = read_spec_content(&spec_path)
+        .lines()
+        .filter_map(|line| checked_text(line).map(str::to_string))
+        .collect();
+    println!("{}  {}", spec.name, spec.status);
+    print_criteria(&checked);
+    store_mtime_cache(&spox_dir, spec_name, &spec_path);
+    maybe_update_skill(false);
+}
+
 fn cmd_help() {
     println!("usage: spox [-C <dir>] <command> [options]");
     println!();
@@ -1492,8 +1601,11 @@ fn cmd_help() {
     println!("Commands:");
     println!("  list [-c] [-a] [-t]    list all specs (-c: open criteria, -a: hide completed/discarded, -t: show tagline)");
     println!("  view [-c] <spec>       show a spec (raw file, or -c for criteria dashboard)");
+    println!("  view --checked <spec>  show a spec's checked criteria with their labels");
     println!("  check <spec> <label>   check off a criterion by stable hex label");
     println!("  check <spec> all       check off all remaining open criteria");
+    println!("  uncheck <spec> <label> untick a checked criterion (a completed spec goes to pending-verification)");
+    println!("  uncheck <spec> all     untick all checked criteria");
     println!("  status <spec> <value>  set a spec's status field ({})", VALID_STATUSES.join(", "));
     println!("  attention [--scope s]  report stale ongoing/pending-verification specs (silent if none; s: all|nearest)");
     println!("  attention --hook       same report, at most once a day per project; for session hooks");
@@ -1539,6 +1651,9 @@ fn main() {
         [a, b, c] if a == "check" => {
             cmd_check(b, c);
         }
+        [a, b, c] if a == "uncheck" => {
+            cmd_uncheck(b, c);
+        }
         [a, b, c] if a == "status" => {
             cmd_set_status(b, c);
         }
@@ -1565,6 +1680,9 @@ fn main() {
             }
             cmd_list(show_criteria, None, active_only, show_tagline);
         }
+        [a, b, c] if a == "view" && b == "--checked" => {
+            cmd_view_checked(c);
+        }
         [a, b] if a == "view" => {
             cmd_view_raw(b);
         }
@@ -1583,7 +1701,7 @@ fn main() {
                 .collect();
 
             // Known commands that didn't match their arm = wrong number of arguments.
-            let known_cmds = ["check", "status", "skill", "list", "view", "init", "update", "path", "format", "attention", "version", "help"];
+            let known_cmds = ["check", "uncheck", "status", "skill", "list", "view", "init", "update", "path", "format", "attention", "version", "help"];
             let first_pos = positional.first().copied();
             if positional.len() > 1 || first_pos.map(|p| known_cmds.contains(&p)).unwrap_or(false) {
                 eprintln!("error: unexpected arguments");
