@@ -34,5 +34,5 @@ Don't create specs for one-line fixes, trivial renames, or work the user is clea
 ## What the agent should do on first contact with a spox project
 
 1. Run `spox` to see what's in progress.
-2. If `.spox/.format.md` exists, read it — it's the project-local format reference.
-3. Before implementing anything, check if there's an existing spec for it. If yes, read it; if no, ask or propose writing one.
+2. If `.spox/.format.md` exists, read it — it's the project-local format reference. If `.spox/docs/brief.md` exists, read it too — it's the project brief.
+3. Before implementing anything, check if there's an existing spec for it. If yes, read it, plus the documents in `.spox/<spec>/` if that folder exists; if no, ask or propose writing one.

@@ -22,7 +22,9 @@ Create a new spec file in the spec directory printed above (normally named `.spo
 
 spox found that project by walking up from the current directory, or else by searching below the git root. If the output above is instead an error saying multiple spox projects were found, ask the user which one, then pass `-C <project-dir>` as the first argument of every spox call (`spox -C <project-dir> list -c`, `spox -C <project-dir> view <name>`, and so on) and re-read `spox -C <project-dir> format` before drafting. Run each spox call as its own command; do not chain or pipe them.
 
-If the user named a feature in their message, derive the spec name from it. Otherwise ask for a feature name first. Names must be short kebab-case identifiers (`map-grid`, `auth-refresh`) — not task descriptions (`implement-map`, `fix-auth-bug`).
+If the user named a feature in their message, derive the spec name from it. Otherwise ask for a feature name first. Names must be short kebab-case identifiers (`map-grid`, `auth-refresh`) — not task descriptions (`implement-map`, `fix-auth-bug`). `docs` is reserved and never a spec name.
+
+Before drafting, read `<spec-directory>/docs/brief.md` if it exists, and the documents (`<spec-directory>/<spec>/*.md`) of any related spec that has such a folder. Long research or big decisions for the new spec go in documents in its own folder, not in the spec.
 
 ### Step 1: Explore the repo
 

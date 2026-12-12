@@ -138,6 +138,8 @@ Some notes about this spec.
 
 Real specs follow the structure in `spec-template.md`. That includes an optional `## Open questions` section: one bullet per unresolved, non-blocking question, with `Recommend: ...` when you have a suggestion. Ask blocking questions at once instead; move answered ones to Notes as `Decided: ...`; never write a question as `- [ ]` (spox counts those as criteria). See `sdd.md`.
 
+**Documents.** Long notes, research and big decisions go in Markdown files beside the spec, not in it: `.spox/<spec>/*.md`, plus one project brief at `.spox/docs/brief.md` (`docs` is reserved, never a spec name). Read the brief if it exists, and before working on a spec read its documents if its folder exists. `spox` never opens these folders. See `spox format`.
+
 ## Checking for MarkReview annotations
 
 Specs can be reviewed and annotated in the MarkReview app, which saves annotations to a

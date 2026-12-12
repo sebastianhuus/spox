@@ -79,3 +79,20 @@ question as `- [ ]` — spox counts every `- [ ]` as an acceptance criterion.
 
 Non-goals are optional but useful whenever a feature request could plausibly be read as bigger
 than intended — they record what was deliberately excluded, not just what wasn't mentioned.
+
+## Documents
+
+Long notes, research and big decisions do not belong inside a spec; write them as Markdown
+documents beside it. A spec's documents are the `.md` files in a folder named after it
+(`trust-system.md` has `trust-system/handoff-2026-11-22.md`); the spec itself stays loose in
+`.spox`. The project's own brief, one document about the whole project, is `.spox/docs/brief.md`.
+The folder name `docs` is reserved: no spec is called `docs`.
+
+Read `.spox/docs/brief.md` if it exists. Before working on a spec, read its documents if its
+folder exists — `spox view` shows only the spec file.
+
+Only the spec file is read for `status:`, criteria and open questions; `spox` never opens the
+folders, so a `- [ ]` in a document is never counted.
+
+A document has no fixed shape (a short one that works: Context, Decision, Why, Alternatives).
+A folder with documents but no spec of that name is an orphan, which the board's Checks list shows.
