@@ -1,7 +1,7 @@
 ---
 name: spox
 description: Use this skill when the user wants to check, list, or update project specs tracked in a .spox/ directory. Trigger whenever the user mentions "spox", asks about spec status, wants to see what's in progress, references a .spox directory, asks about open criteria or unchecked tasks in specs, or wants to create or update a spec file. When in doubt, use this skill — it's the right tool any time specs or project status tracking come up.
-allowed-tools: Bash(spox list) Bash(spox list -c) Bash(spox list --criteria) Bash(spox list -t) Bash(spox list --tagline) Bash(spox view *) Bash(spox view -c *) Bash(spox view --criteria *) Bash(spox check *) Bash(spox check * all) Bash(spox version) Bash(spox path) Bash(spox format) Bash(spox attention) Bash(spox -C * list) Bash(spox -C * list -c) Bash(spox -C * list --criteria) Bash(spox -C * view *) Bash(spox -C * check *) Bash(spox -C * path) Bash(spox -C * format) Bash(spox -C * attention) Bash(cat *)
+allowed-tools: Bash(spox list) Bash(spox list -c) Bash(spox list --criteria) Bash(spox list -t) Bash(spox list --tagline) Bash(spox view *) Bash(spox view -c *) Bash(spox view --criteria *) Bash(spox check *) Bash(spox check * all) Bash(spox uncheck *) Bash(spox version) Bash(spox path) Bash(spox format) Bash(spox attention) Bash(spox -C * list) Bash(spox -C * list -c) Bash(spox -C * list --criteria) Bash(spox -C * view *) Bash(spox -C * check *) Bash(spox -C * uncheck *) Bash(spox -C * path) Bash(spox -C * format) Bash(spox -C * attention) Bash(cat *)
 hooks:
   PreToolUse:
     - matcher: Bash
@@ -25,6 +25,7 @@ spox list -t                   # show each spec's one-line tagline (if set)
 spox list --tagline            # same as -t
 spox view <spec>               # show the full raw spec file
 spox view -c <spec>            # show a single spec's open criteria in dashboard format
+spox view --checked <spec>     # show a single spec's checked criteria with their labels
 spox path                      # print the resolved .spox directory (absolute)
 spox format                    # print the project's .format.md (spec format conventions)
 spox attention                 # report stale ongoing/pending-verification specs (silent when none)
@@ -35,6 +36,9 @@ spox init                      # create .spox/ in the current directory (new pro
 spox check <spec> <label>      # check off the criterion with the given label (stable, preferred)
 spox check <spec> <n>          # check off the nth open criterion (positional — avoid in scripts)
 spox check <spec> all          # check off all remaining open criteria at once
+spox uncheck <spec> <label>    # untick the checked criterion with the given label
+spox uncheck <spec> <n>        # untick the nth checked criterion (positional — avoid in scripts)
+spox uncheck <spec> all        # untick all checked criteria at once
 spox status <spec> <value>     # set the status field of a spec
 spox skill install             # copy this skill into the project's .claude/skills/
 spox version                   # print the installed version
@@ -109,6 +113,27 @@ spox check auth b8c1
 # wrong — second label resolves from stale cache
 spox check auth a3f2 && spox check auth b8c1
 ```
+
+## Unticking criteria
+
+`spox uncheck` reverses a check: use it when a criterion turns out not to be met. `spox view -c` hides checked criteria, so get the label from `spox view --checked <spec>`. A criterion has the same label ticked or unticked.
+
+```
+$ spox view --checked auth
+auth  completed
+  ┣━ [a3f2] Write token refresh logic
+  ┗━ [b8c1] Add integration tests
+
+$ spox uncheck auth b8c1
+unchecked: auth [b8c1] — Add integration tests
+status:  auth → pending-verification
+```
+
+Unticking on a `completed` spec moves it one step back, to `pending-verification`. Any other status stays as it is; use `spox status` to change it.
+
+`uncheck` has the same read guard as `check`: read the spec first (`spox view --checked <spec>`), and read it again after each write. As with checks, run one call per tool use. A position number counts checked criteria only.
+
+**Change criteria and status through spox, not by editing the file.** Use `spox check`, `spox uncheck` and `spox status` instead of rewriting `- [ ]`, `- [x]` or the `status:` line by hand.
 
 ## Setting status
 

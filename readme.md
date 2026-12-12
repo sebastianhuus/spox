@@ -16,6 +16,7 @@ spox list                      # list all specs with their status
 spox list -c / --criteria      # also show labelled open criteria under each spec
 spox view <spec>               # show a single spec (raw markdown)
 spox view -c <spec>            # show a single spec's open criteria dashboard
+spox view --checked <spec>     # show a single spec's checked criteria with their labels
 spox attention                 # report stale ongoing/pending-verification specs; prints nothing if none
 spox attention --scope nearest # only the project containing the current directory (default: all; also SPOX_ATTENTION_SCOPE)
 spox attention --hook          # same report, but at most once per 24h per project; for session hooks
@@ -26,10 +27,19 @@ spox init                      # create .spox/ in the current directory
 spox check <spec> <label>      # check off the criterion with the given label (stable across reorders)
 spox check <spec> <n>          # check off the nth open criterion (positional fallback)
 spox check <spec> all          # check off all remaining open criteria at once
+spox uncheck <spec> <label>    # untick the checked criterion with the given label
+spox uncheck <spec> <n>        # untick the nth checked criterion (positional fallback)
+spox uncheck <spec> all        # untick all checked criteria at once
 spox status <spec> <value>     # set the status field of a spec
 spox skill install             # install the Claude Code skill into .claude/skills/
 spox version                   # print the installed version
 ```
+
+**Unticking, and integrating with spox**
+
+`spox uncheck` reverses `spox check`. Get labels from `spox view --checked <spec>`; a criterion has the same label ticked or unticked. Unticking on a `completed` spec moves it back to `pending-verification`; other statuses are left alone.
+
+Apps that integrate with spox should change criteria and status through `check`, `uncheck` and `status` rather than editing spec files. `check` and `uncheck` only write if the spec has been read (`view -c`, `view --checked` or `list`) and has not changed since, and each write requires a new read before the next. Prefer labels to positions, which shift after every change.
 
 **Attention report**
 
