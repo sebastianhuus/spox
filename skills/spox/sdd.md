@@ -20,8 +20,9 @@ A spec may have an optional `## Open questions` section (between Non-goals and N
 
 - **Blocking questions are asked at once**, in your reply or with `AskUserQuestion`. Don't park them in the spec and carry on.
 - **Non-blocking questions go under `## Open questions`**, one bullet per question, with `Recommend: ...` when you have a suggestion. Never bury a question inside a Notes bullet.
-- **Answered questions move to Notes** as `Decided: ...`, and the bullet is removed from Open questions.
 - **Never write a question as `- [ ]`.** spox counts every `- [ ]` as an acceptance criterion, so it would show up in `spox list -c` and block completion.
+- **The user answers a question themselves** — in the board app, or with `spox answer <spec> <label> <text>` — which writes a `  Answer: <text>` line under it (`spox view --questions <spec>` lists them with their labels; `spox unanswer` takes an answer back). This is not something you do: neither `answer` nor `unanswer` is in your allowed tools, so don't run them even on request — answer in your reply instead, or tell the person to do it themselves.
+- **When you find an answered question**, do what it asks — `as recommended` means take the `Recommend:` — then move it to Notes as `Decided: ...` and remove it from Open questions, same as before.
 
 ## When to create a spec
 

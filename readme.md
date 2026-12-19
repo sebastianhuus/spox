@@ -17,6 +17,7 @@ spox list -c / --criteria      # also show labelled open criteria under each spe
 spox view <spec>               # show a single spec (raw markdown)
 spox view -c <spec>            # show a single spec's open criteria dashboard
 spox view --checked <spec>     # show a single spec's checked criteria with their labels
+spox view --questions <spec>   # show a single spec's open questions with their labels and any answer
 spox attention                 # report stale ongoing/pending-verification specs; prints nothing if none
 spox attention --scope nearest # only the project containing the current directory (default: all; also SPOX_ATTENTION_SCOPE)
 spox attention --hook          # same report, but at most once per 24h per project; for session hooks
@@ -30,6 +31,8 @@ spox check <spec> all          # check off all remaining open criteria at once
 spox uncheck <spec> <label>    # untick the checked criterion with the given label
 spox uncheck <spec> <n>        # untick the nth checked criterion (positional fallback)
 spox uncheck <spec> all        # untick all checked criteria at once
+spox answer <spec> <label> <text>  # write <text> as the answer to an open question
+spox unanswer <spec> <label>       # take an answer back
 spox status <spec> <value>     # set the status field of a spec
 spox skill install             # install the Claude Code skill into .claude/skills/
 spox version                   # print the installed version
@@ -40,6 +43,10 @@ spox version                   # print the installed version
 `spox uncheck` reverses `spox check`. Get labels from `spox view --checked <spec>`; a criterion has the same label ticked or unticked. Unticking on a `completed` spec moves it back to `pending-verification`; other statuses are left alone.
 
 Apps that integrate with spox should change criteria and status through `check`, `uncheck` and `status` rather than editing spec files. `check` and `uncheck` only write if the spec has been read (`view -c`, `view --checked` or `list`) and has not changed since, and each write requires a new read before the next. Prefer labels to positions, which shift after every change.
+
+**Answering open questions**
+
+`spox answer <spec> <label> <text>` writes `<text>` as a `  Answer: ...` line under an open question — get labels from `spox view --questions <spec>`, which also shows the answer of a question that already has one. `spox unanswer <spec> <label>` removes it again, leaving the file exactly as it was. Both take the same read-before-write guard, labels, and position fallback as `check`/`uncheck`. A multi-line answer has every further line indented under `Answer:`, with blank lines dropped; an empty answer, or one with a line that would open a code fence, is rejected and leaves the file untouched. This is meant for the user to answer where they read a question — by hand or through an app like the board — not for an agent to answer its own question; the installed skill is never given `answer` or `unanswer`.
 
 **Attention report**
 

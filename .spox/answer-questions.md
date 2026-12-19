@@ -1,4 +1,4 @@
-status: draft
+status: completed
 date: 2026-12-16
 tagline: `spox answer` — write the user's answer under an open question, so apps never edit a spec themselves
 
@@ -9,19 +9,19 @@ The user (2026-12-16) has far more open questions than they can get through, and
 
 ## Acceptance criteria
 Written by the agent on 2026-12-16; they need the user's confirmation.
-- [ ] `spox view --questions <spec>` lists the spec's open questions, each with a 4-char hex label, and shows the answer of one that has it
-- [ ] A question is a top-level bullet or numbered item in a section whose heading (level 2 or deeper) contains "open question", outside code fences; indented lines under it belong to it
-- [ ] A question's label is made from its text as a criterion's is, from all its lines without the answer, so it stays the same when the question is answered and when other questions come and go
-- [ ] `spox answer <spec> <label> <text>` writes `  Answer: <text>` under the question's last line, and no other byte of the file changes (line endings and the final newline included)
-- [ ] Answering an answered question replaces its answer, and `spox unanswer <spec> <label>` removes it, leaving the file as it was before the answer
-- [ ] An answer of several lines has every further line indented under `Answer:`, with blank lines left out, so that no line of it can read as a criterion, a question, a heading or the status line
-- [ ] `spox answer` and `spox unanswer` also take the question's position number, as `check` does
-- [ ] Both refuse to write if the spec has not been read, or has changed since it was last read, as `check` does
-- [ ] An unknown label, an out-of-range position, a label that two questions share, an empty answer and an answer with a line that would open a code fence each exit non-zero and leave the file unchanged
-- [ ] The behaviour above is covered by tests that run the built binary
-- [ ] `format.md` and the skill (`SKILL.md`, `sdd.md`) say what an `Answer:` line means: the agent working on the spec does what it asks, then moves the question and answer to Notes as `Decided: ...`; `as recommended` means take the `Recommend:`
-- [ ] The skill says answering is the user's act, and neither `allowed-tools` nor the permissions written by `spox init` and `spox skill install` allow `answer` or `unanswer`, so an agent cannot quietly answer its own question
-- [ ] `spox help` and `readme.md` cover the three new forms
+- [x] `spox view --questions <spec>` lists the spec's open questions, each with a 4-char hex label, and shows the answer of one that has it
+- [x] A question is a top-level bullet or numbered item in a section whose heading (level 2 or deeper) contains "open question", outside code fences; indented lines under it belong to it
+- [x] A question's label is made from its text as a criterion's is, from all its lines without the answer, so it stays the same when the question is answered and when other questions come and go
+- [x] `spox answer <spec> <label> <text>` writes `  Answer: <text>` under the question's last line, and no other byte of the file changes (line endings and the final newline included)
+- [x] Answering an answered question replaces its answer, and `spox unanswer <spec> <label>` removes it, leaving the file as it was before the answer
+- [x] An answer of several lines has every further line indented under `Answer:`, with blank lines left out, so that no line of it can read as a criterion, a question, a heading or the status line
+- [x] `spox answer` and `spox unanswer` also take the question's position number, as `check` does
+- [x] Both refuse to write if the spec has not been read, or has changed since it was last read, as `check` does
+- [x] An unknown label, an out-of-range position, a label that two questions share, an empty answer and an answer with a line that would open a code fence each exit non-zero and leave the file unchanged
+- [x] The behaviour above is covered by tests that run the built binary
+- [x] `format.md` and the skill (`SKILL.md`, `sdd.md`) say what an `Answer:` line means: the agent working on the spec does what it asks, then moves the question and answer to Notes as `Decided: ...`; `as recommended` means take the `Recommend:`
+- [x] The skill says answering is the user's act, and neither `allowed-tools` nor the permissions written by `spox init` and `spox skill install` allow `answer` or `unanswer`, so an agent cannot quietly answer its own question
+- [x] `spox help` and `readme.md` cover the three new forms
 
 ## Non-goals
 - Choices written per question (several named options to pick from).

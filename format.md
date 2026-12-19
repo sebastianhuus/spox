@@ -73,9 +73,15 @@ covered by a test, or confirmed by reading the output. Vague criteria ("feels go
 belong in Notes, not criteria.
 
 Open questions are optional. One bullet per unresolved, non-blocking question, with `Recommend: ...`
-when there's a suggestion. A question that blocks the work is asked at once, not recorded here. When a
-question is answered, remove it and record the outcome in Notes as `Decided: ...`. Never write a
-question as `- [ ]` — spox counts every `- [ ]` as an acceptance criterion.
+when there's a suggestion. A question that blocks the work is asked at once, not recorded here. Never
+write a question as `- [ ]` — spox counts every `- [ ]` as an acceptance criterion.
+
+The user answers a question where they read it — in the board app, or by running `spox answer` — which
+writes `  Answer: <text>` under the question (`spox view --questions` lists a spec's open questions with
+labels and shows any answer; `spox unanswer` takes one back). `as recommended` means take the
+`Recommend:`. The question stays under Open questions, answer and all, until an agent works on the spec:
+it then does what the answer asks and moves the question to Notes as `Decided: ...`. Answering is the
+user's act, not an agent's — nothing grants an agent permission to run `spox answer` or `spox unanswer`.
 
 Non-goals are optional but useful whenever a feature request could plausibly be read as bigger
 than intended — they record what was deliberately excluded, not just what wasn't mentioned.

@@ -1,7 +1,7 @@
 ---
 name: spox
 description: Use this skill when the user wants to check, list, or update project specs tracked in a .spox/ directory. Trigger whenever the user mentions "spox", asks about spec status, wants to see what's in progress, references a .spox directory, asks about open criteria or unchecked tasks in specs, or wants to create or update a spec file. When in doubt, use this skill — it's the right tool any time specs or project status tracking come up.
-allowed-tools: Bash(spox list) Bash(spox list -c) Bash(spox list --criteria) Bash(spox list -t) Bash(spox list --tagline) Bash(spox view *) Bash(spox view -c *) Bash(spox view --criteria *) Bash(spox check *) Bash(spox check * all) Bash(spox uncheck *) Bash(spox version) Bash(spox path) Bash(spox format) Bash(spox attention) Bash(spox -C * list) Bash(spox -C * list -c) Bash(spox -C * list --criteria) Bash(spox -C * view *) Bash(spox -C * check *) Bash(spox -C * uncheck *) Bash(spox -C * path) Bash(spox -C * format) Bash(spox -C * attention) Bash(cat *)
+allowed-tools: Bash(spox list) Bash(spox list -c) Bash(spox list --criteria) Bash(spox list -t) Bash(spox list --tagline) Bash(spox view *) Bash(spox view -c *) Bash(spox view --criteria *) Bash(spox view --questions *) Bash(spox check *) Bash(spox check * all) Bash(spox uncheck *) Bash(spox version) Bash(spox path) Bash(spox format) Bash(spox attention) Bash(spox -C * list) Bash(spox -C * list -c) Bash(spox -C * list --criteria) Bash(spox -C * view *) Bash(spox -C * view --questions *) Bash(spox -C * check *) Bash(spox -C * uncheck *) Bash(spox -C * path) Bash(spox -C * format) Bash(spox -C * attention) Bash(cat *)
 hooks:
   PreToolUse:
     - matcher: Bash
@@ -26,6 +26,7 @@ spox list --tagline            # same as -t
 spox view <spec>               # show the full raw spec file
 spox view -c <spec>            # show a single spec's open criteria in dashboard format
 spox view --checked <spec>     # show a single spec's checked criteria with their labels
+spox view --questions <spec>   # show a single spec's open questions with their labels and any answer
 spox path                      # print the resolved .spox directory (absolute)
 spox format                    # print the project's .format.md (spec format conventions)
 spox attention                 # report stale ongoing/pending-verification specs (silent when none)
@@ -39,6 +40,8 @@ spox check <spec> all          # check off all remaining open criteria at once
 spox uncheck <spec> <label>    # untick the checked criterion with the given label
 spox uncheck <spec> <n>        # untick the nth checked criterion (positional — avoid in scripts)
 spox uncheck <spec> all        # untick all checked criteria at once
+spox answer <spec> <label> <text>  # write <text> as a question's answer — the user's act, not yours; see below
+spox unanswer <spec> <label>       # take an answer back — also the user's act, not yours
 spox status <spec> <value>     # set the status field of a spec
 spox skill install             # copy this skill into the project's .claude/skills/
 spox version                   # print the installed version
@@ -161,7 +164,9 @@ Some notes about this spec.
 - [ ] Add tests
 ```
 
-Real specs follow the structure in `spec-template.md`. That includes an optional `## Open questions` section: one bullet per unresolved, non-blocking question, with `Recommend: ...` when you have a suggestion. Ask blocking questions at once instead; move answered ones to Notes as `Decided: ...`; never write a question as `- [ ]` (spox counts those as criteria). See `sdd.md`.
+Real specs follow the structure in `spec-template.md`. That includes an optional `## Open questions` section: one bullet per unresolved, non-blocking question, with `Recommend: ...` when you have a suggestion. Ask blocking questions at once instead; never write a question as `- [ ]` (spox counts those as criteria). See `sdd.md`.
+
+**Answering an open question is the user's act, not yours.** The user answers a question where they read it — in the board app, or with `spox answer <spec> <label> <text>` — which writes a `  Answer: <text>` line under the question (get the label from `spox view --questions <spec>`). Nothing in this skill grants you `answer` or `unanswer`: don't run either, even if asked to "just answer it" — tell the person to do it themselves, or do it in your own reply instead of writing to the spec. When you come across an already-answered question (an `Answer:` line under it) while working on the spec, do what it asks — `as recommended` means take the `Recommend:` — then remove the question and move it to Notes as `Decided: ...`, same as any other answered question.
 
 **Documents.** Long notes, research and big decisions go in Markdown files beside the spec, not in it: `.spox/<spec>/*.md`, plus one project brief at `.spox/docs/brief.md` (`docs` is reserved, never a spec name). Read the brief if it exists, and before working on a spec read its documents if its folder exists. `spox` never opens these folders. See `spox format`.
 

@@ -1591,6 +1591,444 @@ fn cmd_view_checked(spec_name: &str) {
     maybe_update_skill(false);
 }
 
+// --- Open questions: parsing, labelling, `view --questions`, `answer`, `unanswer` ---
+//
+// Ported rule-for-rule (for the subset spox answers — plain list items, never bold
+// numbered lines, singular "Open question:" headings or asking paragraphs) from
+// `OpenQuestions.swift` in spox-board: a heading whose text contains "open question",
+// at level 2+ and any wording, opens a section running to the next heading of the same
+// or a higher level; each top-level bullet or numbered item in it is one question.
+
+fn strip_cr(line: &str) -> &str {
+    line.strip_suffix('\r').unwrap_or(line)
+}
+
+fn is_blank_line(line: &str) -> bool {
+    strip_cr(line).trim().is_empty()
+}
+
+fn is_fence_line(line: &str) -> bool {
+    strip_cr(line).trim_start().starts_with("```")
+}
+
+// ATX heading: 1-6 `#`, then whitespace, then text (any trailing `#`s stripped).
+fn heading_level_and_text(line: &str) -> Option<(usize, String)> {
+    let line = strip_cr(line);
+    let level = line.chars().take_while(|&c| c == '#').count();
+    if level == 0 || level > 6 {
+        return None;
+    }
+    let rest = &line[level..];
+    if !rest.starts_with(|c: char| c.is_whitespace()) {
+        return None;
+    }
+    let mut text = rest.trim().to_string();
+    while text.ends_with('#') {
+        text.pop();
+    }
+    Some((level, text.trim_end().to_string()))
+}
+
+// Byte length of a top-level list marker (`- `, `* `, `+ `, `1. `, `2) `) at the very
+// start of the line — any leading whitespace means it's not top-level, so it belongs
+// to the question above it instead of starting a new one.
+fn item_marker_len(line: &str) -> Option<usize> {
+    let line = strip_cr(line);
+    match line.as_bytes().first() {
+        Some(b'-') | Some(b'*') | Some(b'+') => {
+            let rest = &line[1..];
+            let ws = rest.len() - rest.trim_start().len();
+            (ws >= 1 && !rest.trim_start().is_empty()).then_some(1 + ws)
+        }
+        _ => {
+            let digits = line.chars().take_while(|c| c.is_ascii_digit()).count();
+            if digits == 0 {
+                return None;
+            }
+            let after_digits = &line[digits..];
+            if !after_digits.starts_with('.') && !after_digits.starts_with(')') {
+                return None;
+            }
+            let rest = &after_digits[1..];
+            let ws = rest.len() - rest.trim_start().len();
+            (ws >= 1 && !rest.trim_start().is_empty()).then_some(digits + 1 + ws)
+        }
+    }
+}
+
+fn without_marker(line: &str) -> String {
+    let line = strip_cr(line);
+    match item_marker_len(line) {
+        Some(n) => line[n..].trim().to_string(),
+        None => line.trim().to_string(),
+    }
+}
+
+// Line ranges (start..end, half-open) of every section whose heading matches.
+fn open_question_sections(lines: &[&str]) -> Vec<(usize, usize)> {
+    let mut heads: Vec<(usize, usize, String)> = Vec::new();
+    let mut in_fence = false;
+    for (i, line) in lines.iter().enumerate() {
+        if is_fence_line(line) {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        if let Some((level, text)) = heading_level_and_text(line) {
+            heads.push((i, level, text));
+        }
+    }
+    let mut sections = Vec::new();
+    for (n, (idx, level, text)) in heads.iter().enumerate() {
+        if *level < 2 || !text.to_lowercase().contains("open question") {
+            continue;
+        }
+        let mut end = lines.len();
+        for (later_idx, later_level, _) in &heads[n + 1..] {
+            if *later_level <= *level {
+                end = *later_idx;
+                break;
+            }
+        }
+        sections.push((idx + 1, end));
+    }
+    sections
+}
+
+// An existing `  Answer: ...` block under a question, as an inclusive line range.
+struct Answer {
+    start: usize,
+    end: usize,
+}
+
+struct Question {
+    item_start: usize,
+    // Last non-blank line of the question's own text (before any answer), inclusive.
+    last_content: usize,
+    answer: Option<Answer>,
+}
+
+fn build_question(lines: &[&str], start: usize, group_end: usize) -> Question {
+    // An answer block is the first indented, non-blank line after `start` that starts
+    // (once trimmed) with "Answer:" — always true of one spox wrote, since the question's
+    // own lines come first and nothing follows the answer but blank separators.
+    let mut answer_start = None;
+    for (i, line) in lines.iter().enumerate().take(group_end).skip(start + 1) {
+        let line = strip_cr(line);
+        let indent = line.len() - line.trim_start().len();
+        if indent > 0 && line.trim_start().starts_with("Answer:") {
+            answer_start = Some(i);
+            break;
+        }
+    }
+    let question_text_end = answer_start.unwrap_or(group_end);
+    let mut last_content = start;
+    for (i, line) in lines.iter().enumerate().take(question_text_end).skip(start) {
+        if !is_blank_line(line) {
+            last_content = i;
+        }
+    }
+    let answer = answer_start.map(|a_start| {
+        let mut end = a_start;
+        for (i, line) in lines.iter().enumerate().take(group_end).skip(a_start) {
+            if !is_blank_line(line) {
+                end = i;
+            }
+        }
+        Answer { start: a_start, end }
+    });
+    Question { item_start: start, last_content, answer }
+}
+
+// A bold numbered line (`**1. ...**`, `**2) ...**`): the board's own convention for
+// writing a question without a plain list item.
+fn is_bold_numbered(line: &str) -> bool {
+    let Some(rest) = strip_cr(line).trim_start().strip_prefix("**") else {
+        return false;
+    };
+    let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+    if digits == 0 {
+        return false;
+    }
+    match rest[digits..].strip_prefix('.').or_else(|| rest[digits..].strip_prefix(')')) {
+        Some(after) => after.starts_with(|c: char| c.is_whitespace()),
+        None => false,
+    }
+}
+
+// True when a section's only non-blank content is a single "None" / "(none)" / "n/a" /
+// "nothing" line — holding no question at all, list item or not.
+fn section_is_just_none(lines: &[&str], lo: usize, hi: usize) -> bool {
+    let mut in_fence = false;
+    let mut content: Vec<&str> = Vec::new();
+    for line in lines.iter().take(hi).skip(lo) {
+        if is_fence_line(line) {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let stripped = strip_cr(line).trim();
+        if !stripped.is_empty() {
+            content.push(stripped);
+        }
+    }
+    let [only] = content[..] else { return false };
+    let only = only.trim_start_matches(|c| "-*+ ".contains(c)).trim_start();
+    let only = only.strip_prefix('(').unwrap_or(only).trim_start();
+    let lower = only.to_lowercase();
+    ["none", "n/a", "nothing"].iter().any(|word| {
+        lower.strip_prefix(word).is_some_and(|rest| {
+            !rest.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_')
+        })
+    })
+}
+
+fn section_has_bold_numbered(lines: &[&str], lo: usize, hi: usize) -> bool {
+    let mut in_fence = false;
+    for line in lines.iter().take(hi).skip(lo) {
+        if is_fence_line(line) {
+            in_fence = !in_fence;
+            continue;
+        }
+        if !in_fence && is_bold_numbered(line) {
+            return true;
+        }
+    }
+    false
+}
+
+fn parse_questions(lines: &[&str]) -> Vec<Question> {
+    let mut questions = Vec::new();
+    for (sec_start, sec_end) in open_question_sections(lines) {
+        // Two cases the board's own counting rule carves out: a section that only says
+        // "None" holds no question, and where a section has bold numbered lines, those
+        // are the questions (not answerable here — see the spec's non-goals) and the
+        // plain bullets under them are not separate ones.
+        if section_is_just_none(lines, sec_start, sec_end) || section_has_bold_numbered(lines, sec_start, sec_end) {
+            continue;
+        }
+        let mut in_fence = false;
+        let mut item_starts: Vec<usize> = Vec::new();
+        for (i, line) in lines.iter().enumerate().take(sec_end).skip(sec_start) {
+            if is_fence_line(line) {
+                in_fence = !in_fence;
+                continue;
+            }
+            if in_fence {
+                continue;
+            }
+            if item_marker_len(line).is_some() {
+                item_starts.push(i);
+            }
+        }
+        for (k, &start) in item_starts.iter().enumerate() {
+            let group_end = item_starts.get(k + 1).copied().unwrap_or(sec_end);
+            questions.push(build_question(lines, start, group_end));
+        }
+    }
+    questions
+}
+
+// All of a question's own lines (marker stripped from the first), without its answer —
+// the text its label is made from, so answering it or other questions coming and going
+// never changes it.
+fn question_text(lines: &[&str], q: &Question) -> String {
+    let mut parts = vec![without_marker(lines[q.item_start])];
+    for line in lines.iter().take(q.last_content + 1).skip(q.item_start + 1) {
+        parts.push(strip_cr(line).to_string());
+    }
+    parts.join("\n")
+}
+
+fn question_label(lines: &[&str], q: &Question) -> String {
+    criterion_label(&question_text(lines, q))
+}
+
+fn answer_text(lines: &[&str], a: &Answer) -> String {
+    let first = strip_cr(lines[a.start]).trim_start();
+    let first = first.strip_prefix("Answer:").unwrap_or(first).trim();
+    let mut parts = vec![first.to_string()];
+    for line in lines.iter().take(a.end + 1).skip(a.start + 1) {
+        parts.push(strip_cr(line).trim().to_string());
+    }
+    parts.join("\n")
+}
+
+fn print_questions(lines: &[&str], questions: &[Question]) {
+    let n = questions.len();
+    let labels: Vec<String> = questions.iter().map(|q| question_label(lines, q)).collect();
+    let has_collision = {
+        let mut seen = std::collections::HashSet::new();
+        labels.iter().any(|l| !seen.insert(l.clone()))
+    };
+    for (i, q) in questions.iter().enumerate() {
+        let is_last = i + 1 == n;
+        let branch = if is_last { "  ┗━" } else { "  ┣━" };
+        let prefix = if has_collision {
+            format!("{} {}. [{}] ", branch, i + 1, labels[i])
+        } else {
+            format!("{} [{}] ", branch, labels[i])
+        };
+        let indent: String = if is_last {
+            " ".repeat(prefix.chars().count())
+        } else {
+            format!("  ┃{}", " ".repeat(prefix.chars().count().saturating_sub(3)))
+        };
+        let text = question_text(lines, q);
+        let mut text_lines = text.lines();
+        println!("{}{}", prefix, text_lines.next().unwrap_or(""));
+        for line in text_lines {
+            println!("{}{}", indent, line);
+        }
+        if let Some(a) = &q.answer {
+            let ans = answer_text(lines, a);
+            let mut ans_lines = ans.lines();
+            println!("{}Answer: {}", indent, ans_lines.next().unwrap_or(""));
+            for line in ans_lines {
+                println!("{}  {}", indent, line);
+            }
+        }
+    }
+}
+
+fn cmd_view_questions(spec_name: &str) {
+    let spox_dir = require_spox_dir();
+    let spec_path = find_spec_path(&spox_dir, spec_name);
+    let spec = parse_spec(&spec_path).unwrap_or_else(|| {
+        eprintln!("error: could not parse spec '{}'", spec_name);
+        std::process::exit(1);
+    });
+    let content = read_spec_content(&spec_path);
+    let raw: Vec<&str> = content.split('\n').collect();
+    let questions = parse_questions(&raw);
+
+    println!("{}  {}", spec.name, spec.status);
+    if questions.is_empty() {
+        println!("  (no open questions)");
+    } else {
+        print_questions(&raw, &questions);
+    }
+    store_mtime_cache(&spox_dir, spec_name, &spec_path);
+    maybe_update_skill(false);
+}
+
+// Resolves a hex label or a 1-based position in `view --questions` order, exactly as
+// `check`/`uncheck` resolve a criterion selector.
+fn resolve_question_selector<'a>(
+    questions: &'a [Question],
+    lines: &[&str],
+    selector: &str,
+    spec_name: &str,
+) -> &'a Question {
+    if is_hex_label(selector) {
+        let matches: Vec<&Question> =
+            questions.iter().filter(|q| question_label(lines, q) == selector).collect();
+        return match matches.len() {
+            0 => {
+                eprintln!("error: no question with label '{}' in spec '{}'", selector, spec_name);
+                std::process::exit(1);
+            }
+            1 => matches[0],
+            count => {
+                eprintln!("error: label '{}' matches {} questions — use a position number instead", selector, count);
+                std::process::exit(1);
+            }
+        };
+    }
+    match selector.parse::<usize>() {
+        Ok(0) => {
+            eprintln!("error: question index starts at 1");
+            std::process::exit(1);
+        }
+        Ok(n) => questions.get(n - 1).unwrap_or_else(|| {
+            eprintln!(
+                "error: spec '{}' has {} open question(s) (you asked for #{})",
+                spec_name,
+                questions.len(),
+                n
+            );
+            std::process::exit(1);
+        }),
+        Err(_) => {
+            eprintln!("error: question must be a 4-char hex label (e.g. a3f2) from `spox view --questions`, or a position number");
+            std::process::exit(1);
+        }
+    }
+}
+
+// `spox answer <spec> <label> <text>`: writes `  Answer: <text>` under the question's
+// last line (replacing any answer already there), and nothing else in the file changes.
+fn cmd_answer(spec_name: &str, selector: &str, text: &str) {
+    let answer_lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    if answer_lines.is_empty() {
+        eprintln!("error: answer must not be empty");
+        std::process::exit(1);
+    }
+    if text.lines().any(is_fence_line) {
+        eprintln!("error: answer must not contain a line that opens a code fence");
+        std::process::exit(1);
+    }
+
+    let spox_dir = require_spox_dir();
+    let spec_path = find_spec_path(&spox_dir, spec_name);
+    require_fresh_read(&spox_dir, spec_name, &spec_path, "--questions", "answering");
+
+    let content = read_spec_content(&spec_path);
+    let raw: Vec<&str> = content.split('\n').collect();
+    let questions = parse_questions(&raw);
+    let q = resolve_question_selector(&questions, &raw, selector, spec_name);
+
+    let mut new_answer: Vec<String> = Vec::with_capacity(answer_lines.len());
+    new_answer.push(format!("  Answer: {}", answer_lines[0].trim()));
+    for line in &answer_lines[1..] {
+        new_answer.push(format!("    {}", line.trim()));
+    }
+    let (remove_start, remove_end) = match &q.answer {
+        Some(a) => (a.start, a.end + 1),
+        None => (q.last_content + 1, q.last_content + 1),
+    };
+    let label = question_label(&raw, q);
+    let qtext = without_marker(raw[q.item_start]);
+
+    let mut new_lines: Vec<String> = raw.iter().map(|s| s.to_string()).collect();
+    new_lines.splice(remove_start..remove_end, new_answer);
+    write_spec_content(&spec_path, &new_lines.join("\n"));
+    invalidate_cache(&spox_dir, spec_name);
+
+    println!("answered: {} [{}] — {}", spec_name, label, qtext);
+}
+
+// `spox unanswer <spec> <label>`: removes the question's `Answer:` block, leaving the
+// file exactly as it was before the answer.
+fn cmd_unanswer(spec_name: &str, selector: &str) {
+    let spox_dir = require_spox_dir();
+    let spec_path = find_spec_path(&spox_dir, spec_name);
+    require_fresh_read(&spox_dir, spec_name, &spec_path, "--questions", "unanswering");
+
+    let content = read_spec_content(&spec_path);
+    let raw: Vec<&str> = content.split('\n').collect();
+    let questions = parse_questions(&raw);
+    let q = resolve_question_selector(&questions, &raw, selector, spec_name);
+    let label = question_label(&raw, q);
+    let qtext = without_marker(raw[q.item_start]);
+
+    let Some(a) = &q.answer else {
+        println!("{} [{}] — no answer to remove", spec_name, label);
+        return;
+    };
+
+    let mut new_lines: Vec<String> = raw.iter().map(|s| s.to_string()).collect();
+    new_lines.drain(a.start..=a.end);
+    write_spec_content(&spec_path, &new_lines.join("\n"));
+    invalidate_cache(&spox_dir, spec_name);
+
+    println!("unanswered: {} [{}] — {}", spec_name, label, qtext);
+}
+
 fn cmd_help() {
     println!("usage: spox [-C <dir>] <command> [options]");
     println!();
@@ -1602,10 +2040,13 @@ fn cmd_help() {
     println!("  list [-c] [-a] [-t]    list all specs (-c: open criteria, -a: hide completed/discarded, -t: show tagline)");
     println!("  view [-c] <spec>       show a spec (raw file, or -c for criteria dashboard)");
     println!("  view --checked <spec>  show a spec's checked criteria with their labels");
+    println!("  view --questions <spec> show a spec's open questions with their labels and any answer");
     println!("  check <spec> <label>   check off a criterion by stable hex label");
     println!("  check <spec> all       check off all remaining open criteria");
     println!("  uncheck <spec> <label> untick a checked criterion (a completed spec goes to pending-verification)");
     println!("  uncheck <spec> all     untick all checked criteria");
+    println!("  answer <spec> <label> <text>  write <text> as the answer to an open question (user-only, see skill)");
+    println!("  unanswer <spec> <label>       remove a question's answer (user-only, see skill)");
     println!("  status <spec> <value>  set a spec's status field ({})", VALID_STATUSES.join(", "));
     println!("  attention [--scope s]  report stale ongoing/pending-verification specs (silent if none; s: all|nearest)");
     println!("  attention --hook       same report, at most once a day per project; for session hooks");
@@ -1654,6 +2095,12 @@ fn main() {
         [a, b, c] if a == "uncheck" => {
             cmd_uncheck(b, c);
         }
+        [a, b, c, d] if a == "answer" => {
+            cmd_answer(b, c, d);
+        }
+        [a, b, c] if a == "unanswer" => {
+            cmd_unanswer(b, c);
+        }
         [a, b, c] if a == "status" => {
             cmd_set_status(b, c);
         }
@@ -1683,6 +2130,9 @@ fn main() {
         [a, b, c] if a == "view" && b == "--checked" => {
             cmd_view_checked(c);
         }
+        [a, b, c] if a == "view" && b == "--questions" => {
+            cmd_view_questions(c);
+        }
         [a, b] if a == "view" => {
             cmd_view_raw(b);
         }
@@ -1701,7 +2151,7 @@ fn main() {
                 .collect();
 
             // Known commands that didn't match their arm = wrong number of arguments.
-            let known_cmds = ["check", "uncheck", "status", "skill", "list", "view", "init", "update", "path", "format", "attention", "version", "help"];
+            let known_cmds = ["check", "uncheck", "answer", "unanswer", "status", "skill", "list", "view", "init", "update", "path", "format", "attention", "version", "help"];
             let first_pos = positional.first().copied();
             if positional.len() > 1 || first_pos.map(|p| known_cmds.contains(&p)).unwrap_or(false) {
                 eprintln!("error: unexpected arguments");
